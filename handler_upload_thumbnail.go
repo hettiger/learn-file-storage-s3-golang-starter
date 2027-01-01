@@ -1,10 +1,11 @@
 package main
 
 import (
-	"encoding/base64"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"os"
 
 	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/auth"
 	"github.com/google/uuid"
@@ -35,19 +36,13 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 	const maxMemory = 10 << 20
 	r.ParseMultipartForm(maxMemory)
 
-	thumbnailFile, thumbnailFileHeader, err := r.FormFile("thumbnail")
+	thumbnailUpload, thumbnailFileHeader, err := r.FormFile("thumbnail")
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "Couldn't parse thumbnail file", err)
 		return
 	}
 
-	thumbnailFileMediaType := thumbnailFileHeader.Header.Get("Content-Type")
-
-	thumbnailData, err := io.ReadAll(thumbnailFile)
-	if err != nil {
-		respondWithError(w, http.StatusInternalServerError, "Couldn't read thumbnail file", err)
-		return
-	}
+	thumbnailUploadMediaType := thumbnailFileHeader.Header.Get("Content-Type")
 
 	dbVideo, err := cfg.db.GetVideo(videoID)
 	if err != nil {
@@ -60,9 +55,41 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	thumbnailBase64DataURL := fmt.Sprintf("data:%s;base64,%s", thumbnailFileMediaType, base64.StdEncoding.EncodeToString(thumbnailData))
+	mediatype, _, err := mime.ParseMediaType(thumbnailUploadMediaType)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid thumbnail media type", err)
+		return
+	}
+	extensions, err := mime.ExtensionsByType(mediatype)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid thumbnail media type", err)
+		return
+	}
 
-	dbVideo.ThumbnailURL = &thumbnailBase64DataURL
+	assetsRoot, err := os.OpenRoot(cfg.assetsRoot)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't open assets root", err)
+		return
+	}
+	defer assetsRoot.Close()
+	thumbnailFile, err := assetsRoot.Create(videoIDString + extensions[0])
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create thumbnail file", err)
+		return
+	}
+	defer thumbnailFile.Close()
+	if _, err := io.Copy(thumbnailFile, thumbnailUpload); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't write thumbnail file", err)
+		return
+	}
+	if err := thumbnailFile.Close(); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't save thumbnail file", err)
+		return
+	}
+
+	thumbnailURL := fmt.Sprintf("http://localhost:%s/assets/%s%s", cfg.port, videoIDString, extensions[0])
+
+	dbVideo.ThumbnailURL = &thumbnailURL
 
 	if err := cfg.db.UpdateVideo(dbVideo); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't update video", err)
