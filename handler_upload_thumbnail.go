@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"slices"
 
 	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/auth"
 	"github.com/google/uuid"
@@ -56,7 +57,7 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 	}
 
 	mediatype, _, err := mime.ParseMediaType(thumbnailUploadMediaType)
-	if err != nil {
+	if err != nil || !slices.Contains([]string{"image/jpeg", "image/png"}, mediatype) {
 		respondWithError(w, http.StatusBadRequest, "Invalid thumbnail media type", err)
 		return
 	}
